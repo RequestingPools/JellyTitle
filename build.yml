@@ -1,0 +1,39 @@
+name: Build experimental plugin
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build Jellyfin.Plugin.AISubtitles.csproj -c Release -p:Version=0.1.${{ github.run_number }}.0
+      - name: Package and generate manifest
+        env:
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_number }}
+        run: |
+          mkdir -p dist
+          cp bin/Release/net10.0/Jellyfin.Plugin.AISubtitles.dll dist/
+          python3 - <<'PY'
+          import os,json,zipfile,hashlib,datetime,pathlib
+          version='0.1.'+os.environ['RUN']+'.0'
+          tag='experimental-'+os.environ['RUN']
+          name='ai-subtitles.zip'
+          with zipfile.ZipFile('dist/'+name,'w',zipfile.ZIP_DEFLATED) as z:
+              z.write('dist/Jellyfin.Plugin.AISubtitles.dll','Jellyfin.Plugin.AISubtitles.dll')
+          checksum=hashlib.md5(pathlib.Path('dist/'+name).read_bytes()).hexdigest()
+          base='https://github.com/'+os.environ['REPO']+'/releases/download/'+tag+'/'
+          manifest=[dict(guid='b4e38a8a-3f8e-4ad2-9c41-5128c5bd7091',name='AI Subtitles (Experimental)',description='Experimental LLM subtitle translation; manual setup required.',overview='Experimental browser subtitle translator',owner=os.environ['REPO'].split('/')[0],category='Subtitles',versions=[dict(version=version,changelog='Experimental build; not integration tested.',targetAbi='12.4.0.0',sourceUrl=base+name,checksum=checksum,timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat())])]
+          pathlib.Path('dist/manifest.json').write_text(json.dumps(manifest,indent=2))
+          PY
+      - name: Publish experimental release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "experimental-${GITHUB_RUN_NUMBER}" dist/ai-subtitles.zip dist/manifest.json --title "Experimental build ${GITHUB_RUN_NUMBER}" --notes 'Not integration tested. Manual server configuration and browser activation required.'
